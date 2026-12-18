@@ -776,6 +776,33 @@ class TestHondaNidecPcmRlxBridgeSafety(TestHondaNidecPcmAltSafety):
 
 
 # ********************* Honda Bosch **********************
+XCP_CTO_ADDR = 0x1EC00079
+
+
+def _assert_xcp_carveout(case, bus: int = 1) -> None:
+  # read-only XCP: CONNECT, DISCONNECT, GET_STATUS, GET_SEED, UNLOCK, and SHORT_UPLOAD of 1..7 bytes
+  for cmd in (0xFF, 0xFE, 0xFD, 0xF8, 0xF7):
+    pkt = libsafety_py.make_CANPacket(XCP_CTO_ADDR, bus, bytes([cmd]) + bytes(7))
+    case.assertTrue(case._tx(pkt), msg=f"cmd={cmd:#x}")
+  for sz in (1, 2, 6, 7):
+    pkt = libsafety_py.make_CANPacket(XCP_CTO_ADDR, bus, bytes([0xF4, sz, 0, 0]) + b"\x40\x03\x71\xB4")
+    case.assertTrue(case._tx(pkt), msg=f"f4 sz={sz}")
+
+  # block memory-write/calibration/DAQ commands, the wrong bus, a short DLC, an out-of-range
+  # SHORT_UPLOAD size, and a nonzero reserved byte or address extension
+  for bad_cmd in (0xF6, 0xF5, 0xF3, 0xF0, 0xEF, 0xD5, 0xD0, 0x00):
+    case.assertFalse(case._tx(libsafety_py.make_CANPacket(XCP_CTO_ADDR, bus, bytes([bad_cmd]) + bytes(7))), msg=f"cmd={bad_cmd:#x}")
+  case.assertFalse(case._tx(libsafety_py.make_CANPacket(XCP_CTO_ADDR, bus, b"\xFF\x00" + bytes(5))))
+  case.assertFalse(case._tx(libsafety_py.make_CANPacket(XCP_CTO_ADDR, 0, b"\xFF\x00" + bytes(6))))
+  for bad_pkt in (
+    b"\xF4\x00\x00\x00\x40\x03\x71\xB4",
+    b"\xF4\x08\x00\x00\x40\x03\x71\xB4",
+    b"\xF4\x06\x01\x00\x40\x03\x71\xB4",
+    b"\xF4\x06\x00\x01\x40\x03\x71\xB4",
+  ):
+    case.assertFalse(case._tx(libsafety_py.make_CANPacket(XCP_CTO_ADDR, bus, bad_pkt)))
+
+
 class TestHondaBoschSafetyBase(HondaBase):
   DBC = "honda_civic_hatchback_ex_2017_can_generated"
   SAFETY_MODEL = CarParams.SafetyModel.hondaBosch
@@ -784,9 +811,20 @@ class TestHondaBoschSafetyBase(HondaBase):
   STEER_BUS = 0
   BUTTONS_BUS = 1
 
-  TX_MSGS = [[0xE4, 0], [0xE5, 0], [0x296, 1], [0x33D, 0], [0x33DA, 0], [0x33DB, 0]]
+  TX_MSGS = [[0xE4, 0], [0xE5, 0], [0x296, 1], [0x33D, 0], [0x33DA, 0], [0x33DB, 0], [0x1EC00079, 1]]
   FWD_BLACKLISTED_ADDRS = {2: [0xE4, 0xE5, 0x33D, 0x33DA, 0x33DB]}
   RELAY_MALFUNCTION_ADDRS = {0: (0xE4, 0xE5, 0x33D, 0x33DA, 0x33DB)}  # STEERING_CONTROL, BOSCH_SUPPLEMENTAL_1
+
+  # the read-only XCP request address is outside the default scanned ranges
+  SCANNED_ADDRS = [*common.CarSafetyTest.SCANNED_ADDRS, XCP_CTO_ADDR]
+
+  def test_xcp_diagnostics(self):
+    # only Bosch cars with a radar (not radarless, not CAN FD) get the read-only XCP carve-out
+    if [XCP_CTO_ADDR, 1] in self.TX_MSGS:
+      _assert_xcp_carveout(self, 1)
+    else:
+      for bus in (0, 1, 2):
+        self.assertFalse(self._tx(libsafety_py.make_CANPacket(XCP_CTO_ADDR, bus, b"\xFF\x00" + bytes(6))))
 
   def _alt_brake_msg(self, brake):
     values = {"BRAKE_PRESSED": brake}
@@ -863,7 +901,7 @@ class TestHondaBoschLongSafety(HondaButtonEnableBase, TestHondaBoschSafetyBase):
   MIN_ACCEL = -3.5
 
   STEER_BUS = 1
-  TX_MSGS = [[0xE4, 1], [0x1DF, 1], [0x1EF, 1], [0x1FA, 1], [0x30C, 1], [0x33D, 1], [0x33DA, 1], [0x33DB, 1], [0x39F, 1], [0x18DAB0F1, 1]]
+  TX_MSGS = [[0xE4, 1], [0x1DF, 1], [0x1EF, 1], [0x1FA, 1], [0x30C, 1], [0x33D, 1], [0x33DA, 1], [0x33DB, 1], [0x39F, 1], [0x18DAB0F1, 1], [0x1EC00079, 1]]
   FWD_BLACKLISTED_ADDRS = {}
   # 0x1DF is to test that radar is disabled
   RELAY_MALFUNCTION_ADDRS = {1: (0xE4, 0x1DF, 0x33D, 0x33DA, 0x33DB)}  # STEERING_CONTROL, ACC_CONTROL

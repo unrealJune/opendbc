@@ -2,7 +2,13 @@
 from opendbc.can import CANParser
 from opendbc.car import Bus, structs
 from opendbc.car.interfaces import RadarInterfaceBase
+from opendbc.car.honda.bosch_a_radar import BoschARadar, bosch_a_radar_platform
 from opendbc.car.honda.values import DBC
+from opendbc.sunnypilot.car.honda.values_ext import HondaFlagsSP
+
+# Bosch-A object bank: card runs at 100 Hz. If the decoder has produced nothing for this many frames, empty
+# RadarData is published at 20 Hz so radard keeps running on vision, as it does with no radar parser at all.
+BOSCH_A_KEEPALIVE_AFTER_FRAMES = 25
 
 
 def _create_nidec_can_parser(car_fingerprint):
@@ -17,9 +23,36 @@ class RadarInterface(RadarInterfaceBase):
     self.radar_fault = False
     self.radar_wrong_config = False
 
-    # Nidec only. With Bosch radar we're only steering for now, so radard gets no points
+    # Bosch-A object bank decoder, only with the HondaBoschRadarTracks setting on (HondaFlagsSP.BOSCH_RADAR_TRACKS)
+    self.bosch_a: BoschARadar | None = None
+    self.v_ego: float | None = None  # set by card before each update; the Bosch-A decoder's reversing-coast bound reads it
+    self._bosch_a_last_out_frame = 0
+    if CP_SP is not None and (int(CP_SP.flags) & HondaFlagsSP.BOSCH_RADAR_TRACKS) and bosch_a_radar_platform(CP.carFingerprint):
+      self.bosch_a = BoschARadar(CP, CP_SP)
+      self.rcp = self.bosch_a.rcp
+      self.trigger_msg = self.bosch_a.trigger_msg
+      return
+
+    # Nidec only. Bosch without the object bank decoder gets no points
     self.rcp = None if CP.radarUnavailable else _create_nidec_can_parser(CP.carFingerprint)
     self.trigger_msg = 0x445
+
+  def update(self, can_strings):
+    if self.bosch_a is None:
+      return super().update(can_strings)
+
+    self.frame += 1
+    self.bosch_a.v_ego = self.v_ego
+    ret = self.bosch_a.update(can_strings)
+    if ret is not None:
+      self._bosch_a_last_out_frame = self.frame
+      # The decoder is an opt-in extra on a car that otherwise drives on vision. A quiet or faulty object
+      # bank must degrade to "no radar points", not raise a CAN error or radar fault that ends the drive.
+      ret.errors = type(ret.errors)()
+      return ret
+    if self.frame - self._bosch_a_last_out_frame >= BOSCH_A_KEEPALIVE_AFTER_FRAMES and self.frame % 5 == 0:
+      return structs.RadarData()
+    return None
 
   def _update(self, rcp, updated_messages):
     ret = structs.RadarData()

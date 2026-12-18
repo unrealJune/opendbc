@@ -193,6 +193,12 @@ def _initialize_honda(CP: structs.CarParams, CP_SP: structs.CarParamsSP, params_
       CP_SP.flags |= HondaFlagsSP.STOCK_LONGITUDINAL.value
       CP_SP.safetyParam |= HondaSafetyFlagsSP.STOCK_LONGITUDINAL
 
+    # Bosch-A object bank radar tracks: opt-in, and only on cars the decoder is wired for
+    from opendbc.car.honda.bosch_a_radar import bosch_a_radar_platform
+    if int(params_dict.get("HondaBoschRadarTracks", 0)) == 1 and bosch_a_radar_platform(CP.carFingerprint):
+      CP_SP.flags |= HondaFlagsSP.BOSCH_RADAR_TRACKS.value
+      CP.radarUnavailable = False
+
 
 def _initialize_toyota(CP: structs.CarParams, CP_SP: structs.CarParamsSP, params_dict: dict[str, str]) -> None:
   if CP.brand == 'toyota':

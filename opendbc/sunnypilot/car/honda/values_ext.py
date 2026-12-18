@@ -14,6 +14,7 @@ class HondaFlagsSP(IntFlag):
   HYBRID_ALT_BRAKEHOLD = 4
   HAS_CAMERA_MESSAGES = 8
   STOCK_LONGITUDINAL = 16
+  BOSCH_RADAR_TRACKS = 32  # decode the Bosch-A object bank into radar tracks (HondaBoschRadarTracks setting)
 
 
 class HondaSafetyFlagsSP:
