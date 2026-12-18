@@ -37,6 +37,11 @@ class RadarInterface(RadarInterfaceBase):
     self.rcp = None if CP.radarUnavailable else _create_nidec_can_parser(CP.carFingerprint)
     self.trigger_msg = 0x445
 
+  @property
+  def point_statuses(self) -> dict[int, int] | None:
+    """Bosch-A F0 STATUS per published track id, or None when the object bank decoder is off."""
+    return self.bosch_a.point_statuses if self.bosch_a is not None else None
+
   def update(self, can_strings):
     if self.bosch_a is None:
       return super().update(can_strings)
@@ -48,7 +53,10 @@ class RadarInterface(RadarInterfaceBase):
       self._bosch_a_last_out_frame = self.frame
       # The decoder is an opt-in extra on a car that otherwise drives on vision. A quiet or faulty object
       # bank must degrade to "no radar points", not raise a CAN error or radar fault that ends the drive.
-      ret.errors = type(ret.errors)()
+      ret.errors.canError = False
+      ret.errors.radarFault = False
+      ret.errors.wrongConfig = False
+      ret.errors.radarUnavailableTemporary = False
       return ret
     if self.frame - self._bosch_a_last_out_frame >= BOSCH_A_KEEPALIVE_AFTER_FRAMES and self.frame % 5 == 0:
       return structs.RadarData()

@@ -1746,6 +1746,17 @@ def test_setting_only_applies_to_wired_cars():
     assert cp_sp.flags == 0 and cp.radarUnavailable is before
 
 
+def test_wrapper_clears_the_decoder_errors_on_a_real_output():
+  _reset_test_counters()
+  ri = CarInterface.RadarInterface(CP, CP_SP)
+  ri.update(sweep(0, 0, 0x7, 1000, 1024, 1, 0, with_aux=True, direct_vrel_raw=864, direct_vrel_uncertainty_raw=0))
+  f0 = BOSCH_A_MAIN_IDS[0][0]
+  # a stale bus: the decoder itself reports radarUnavailableTemporary here (see the stale tests above)
+  rr = ri.update([(300_000_000, [_stamp(CanData(f0, make_f0(1, 0x7, 1000, 1024), BUS))])])
+  assert rr is not None and len(rr.points) == 0
+  assert not (rr.errors.canError or rr.errors.radarFault or rr.errors.wrongConfig or rr.errors.radarUnavailableTemporary)
+
+
 def test_wrapper_never_reports_radar_errors_and_keeps_radard_fed():
   _reset_test_counters()
   ri = CarInterface.RadarInterface(CP, CP_SP)
